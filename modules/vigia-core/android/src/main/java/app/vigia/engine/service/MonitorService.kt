@@ -11,6 +11,7 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import app.vigia.engine.Vigia
 import app.vigia.engine.alarm.AlarmNotifier
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -46,7 +47,8 @@ class MonitorService : Service() {
             Vigia.peers.start()
 
             val nm = getSystemService(NotificationManager::class.java)
-            statusJob = Vigia.scope.launch {
+            // Fuera del hilo principal: notify() es una llamada al sistema.
+            statusJob = Vigia.scope.launch(Dispatchers.Default) {
                 combine(Vigia.monitor.state, Vigia.settings.state) { net, s -> net to s }
                     .collect { (net, s) -> nm.notify(AlarmNotifier.ID_STATUS, Vigia.notifier.status(net, s)) }
             }

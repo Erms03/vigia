@@ -17,8 +17,12 @@ import app.vigia.engine.service.MonitorService
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 /**
@@ -26,7 +30,14 @@ import kotlinx.coroutines.launch
  * La lógica vive en Kotlin; JS solo muestra el estado y envía acciones.
  */
 class VigiaCoreModule : Module() {
-    private var stateJob: Job? = null
+    /**
+     * El estado se arma y se envía a JS desde un hilo secundario: incluye consultas al sistema
+     * (permisos) que pueden tardar si Android está ocupado, y nunca deben bloquear el hilo principal.
+     */
+    private val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile private var cachedPermissions: Map<String, Boolean>? = null
+    @Volatile private var permissionsAt = 0L
 
     private val context: Context
         get() = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
@@ -38,22 +49,25 @@ class VigiaCoreModule : Module() {
 
         OnCreate {
             Vigia.ensureInit(context)
-            stateJob = Vigia.scope.launch {
+            eventScope.launch {
                 combine(
                     Vigia.monitor.state,
                     Vigia.settings.state,
                     Vigia.coordinator.state,
                     Vigia.history.items,
                     Vigia.monitor.lastProbe,
-                ) { _, _, _, _, _ -> Unit }.collect { sendEvent("onStateChange", snapshot()) }
+                ) { _, _, _, _, _ -> Unit }
+                    .conflate()
+                    .collect { sendEvent("onStateChange", snapshot(refreshPermissions = false)) }
             }
         }
 
         OnDestroy {
-            stateJob?.cancel()
+            eventScope.cancel()
         }
 
-        Function("getState") { snapshot() }
+        /** La llama JS al abrir la app y al volver a ella: ahí sí se releen los permisos. */
+        Function("getState") { snapshot(refreshPermissions = true) }
 
         /** Arranca el servicio que vigila las 24 horas. */
         Function("start") { MonitorService.start(context) }
@@ -102,7 +116,28 @@ class VigiaCoreModule : Module() {
         context.startActivity(intent)
     }
 
-    private fun snapshot(): Map<String, Any?> {
+    /** Permisos con caché: se releen si se pide o si pasaron más de [PERMISSIONS_TTL_MS]. */
+    private fun permissions(ctx: Context, refresh: Boolean): Map<String, Boolean> {
+        val cached = cachedPermissions
+        val now = System.currentTimeMillis()
+        if (!refresh && cached != null && now - permissionsAt < PERMISSIONS_TTL_MS) return cached
+        val fresh = mapOf(
+            "notifications" to (
+                Build.VERSION.SDK_INT < 33 ||
+                    ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                ),
+            "fullScreen" to (
+                Build.VERSION.SDK_INT < 34 ||
+                    ctx.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+                ),
+            "battery" to ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName),
+        )
+        cachedPermissions = fresh
+        permissionsAt = now
+        return fresh
+    }
+
+    private fun snapshot(refreshPermissions: Boolean): Map<String, Any?> {
         val ctx = context
         Vigia.ensureInit(ctx)
         val s = Vigia.settings.current
@@ -149,18 +184,11 @@ class VigiaCoreModule : Module() {
                     "acknowledged" to it.acknowledged,
                 )
             },
-            "permissions" to mapOf(
-                "notifications" to (
-                    Build.VERSION.SDK_INT < 33 ||
-                        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                    ),
-                "fullScreen" to (
-                    Build.VERSION.SDK_INT < 34 ||
-                        ctx.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
-                    ),
-                "battery" to ctx.getSystemService(PowerManager::class.java)
-                    .isIgnoringBatteryOptimizations(ctx.packageName),
-            ),
+            "permissions" to permissions(ctx, refreshPermissions),
         )
+    }
+
+    private companion object {
+        const val PERMISSIONS_TTL_MS = 10_000L
     }
 }
