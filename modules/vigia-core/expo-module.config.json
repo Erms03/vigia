@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["app.vigia.engine.VigiaCoreModule"]
+  }
+}
