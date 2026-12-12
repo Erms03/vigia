@@ -4,6 +4,10 @@ App Android que suena como alarma de emergencia cuando se cae internet en la cas
 robo de la antena, falla del proveedor o router apagado. **No necesita datos móviles,
 servidor ni hardware extra**: cada teléfono vigila por su cuenta.
 
+Hecha con **Expo (SDK 58) + React Native** para la interfaz y un **módulo nativo local en Kotlin**
+para todo lo que tiene que correr en segundo plano (detección, sirena, servicio 24/7).
+Los builds se hacen en la nube con **EAS Build**.
+
 ## Cómo funciona
 
 | Situación | Lo que ve el teléfono | Modo Personal | Modo Estación |
@@ -14,7 +18,7 @@ servidor ni hardware extra**: cada teléfono vigila por su cuenta.
 
 - **Detección:** eventos del sistema (`NetworkCallback`) más un chequeo propio cada 15 s
   (1.1.1.1, 8.8.8.8, google.com y cloudflare.com en paralelo). Con 3 fallos seguidos
-  (unos 15–30 s) se declara la caída. Así se ignoran los microcortes.
+  (unos 15–30 s) se declara la caída, para ignorar microcortes.
 - **Alarma:** sirena en bucle por el canal de **alarma** (suena con el teléfono en silencio),
   volumen al máximo, vibración y pantalla completa sobre la pantalla de bloqueo.
 - **Lo vi:** calla la alarma en este teléfono y avisa a los demás de la casa por el Wi-Fi local
@@ -23,10 +27,10 @@ servidor ni hardware extra**: cada teléfono vigila por su cuenta.
 - **Salgo de casa:** desarma el teléfono personal y se vuelve a armar solo al recuperar internet.
 - **Historial** de las últimas caídas, guardado en el teléfono.
 
-## Instalar
+## Instalar el preview
 
-1. Compila el APK (ver "Compilar") o descárgalo, cópialo al teléfono (cable, Bluetooth, USB…) y ábrelo.
-   Android pedirá permitir "instalar apps de origen desconocido".
+1. Abre el enlace del build en [expo.dev](https://expo.dev) (o escanea su código QR) desde el teléfono
+   y pulsa **Install**. Android pedirá permitir "instalar apps de origen desconocido".
 2. Abre Vigía y deja todo en ✅ en **Permisos y ajustes**:
    - Notificaciones
    - Alarma a pantalla completa (Android 14+)
@@ -40,37 +44,71 @@ servidor ni hardware extra**: cada teléfono vigila por su cuenta.
 **Teléfono estación:** un Android viejo, siempre enchufado en casa, en modo **Estación**,
 con el volumen alto o conectado a un parlante. Es la sirena fija de la casa.
 
-## Compilar
+## Desarrollo
 
-Requiere Android Studio (o su JDK 17+ y el Android SDK 36).
+Requisitos: Node 22+ y, para compilar en local, Android Studio.
 
 ```bash
-./gradlew assembleDebug
-# APK en app/build/outputs/apk/debug/app-debug.apk
+npm install
+npm run typecheck
 ```
 
-## Estructura (pensada para crecer)
+**Build de preview en la nube (APK instalable):**
 
-```
-app/src/main/java/app/vigia/
-├── Vigia.kt                      # Aquí se arman los módulos (punto único)
-├── core/events/SystemEvent.kt    # Contrato de eventos + bus interno
-├── core/settings/                # Ajustes e historial (SharedPreferences)
-├── connectivity/                 # Módulo: detección de caída de internet
-├── alarm/                        # Módulo: reglas, sirena, notificación, pantalla de alarma
-├── peers/                        # Módulo: "Lo vi" entre teléfonos por Wi-Fi local
-├── service/                      # Servicio 24/7 + arranque al encender el teléfono
-└── ui/MainActivity.kt            # Pantalla principal
+```bash
+npm run build:preview
 ```
 
-Cada módulo **publica o escucha `SystemEvent`** y no conoce a los demás. Para agregar uno
-(por ejemplo, distinguir robo de falla del proveedor haciendo ping a la IP local de la antena):
+**Compilar y abrir en un emulador o teléfono conectado:**
 
-1. Crea `module/MiModulo.kt` que reciba el `EventBus`.
+```bash
+npm run android
+```
+
+Las carpetas `android/` e `ios/` **no se versionan**: Expo las genera con `npx expo prebuild`
+a partir de `app.json` (Continuous Native Generation). Los permisos, el servicio y la pantalla
+de alarma vienen del manifiesto del módulo nativo.
+
+### Perfiles de EAS (`eas.json`)
+
+| Perfil | Resultado | Uso |
+|---|---|---|
+| `preview` | APK, distribución interna | Instalar directo en los teléfonos de la casa |
+| `production` | AAB | Google Play, si algún día se publica |
+
+## Estructura
+
+```
+App.tsx                        # Pantalla principal (React Native)
+src/
+├── useVigia.ts                # Estado del motor nativo, por eventos
+└── format.ts                  # Textos y formatos de fecha
+modules/vigia-core/            # Módulo nativo local (Expo Modules API)
+├── src/                       # API de TypeScript y tipos
+└── android/src/main/
+    ├── AndroidManifest.xml    # Permisos, servicio, receptores y pantalla de alarma
+    ├── res/raw/sirena.wav
+    └── java/app/vigia/engine/
+        ├── VigiaCoreModule.kt # Puente Kotlin ↔ JavaScript
+        ├── Vigia.kt           # Aquí se arman los módulos del motor
+        ├── core/events/       # Contrato de eventos + bus interno
+        ├── core/settings/     # Ajustes e historial
+        ├── connectivity/      # Detección de caída de internet
+        ├── alarm/             # Reglas, sirena, notificación, pantalla de alarma (nativa)
+        ├── peers/             # "Lo vi" entre teléfonos por Wi-Fi local
+        └── service/           # Servicio 24/7 + arranque al encender el teléfono
+```
+
+La lógica crítica vive en Kotlin para que siga funcionando con la app cerrada; React Native
+solo muestra el estado y envía acciones. Cada módulo del motor **publica o escucha
+`SystemEvent`** y no conoce a los demás. Para agregar uno (por ejemplo, distinguir robo de
+falla del proveedor haciendo ping a la IP local de la antena):
+
+1. Crea el módulo en `modules/vigia-core/android/.../engine/` y que reciba el `EventBus`.
 2. Haz que publique un evento nuevo, por ejemplo `antenna.unreachable` con `Severity.CRITICAL`.
-3. Créalo en `Vigia.init()` y agrega la regla en `AlarmCoordinator.handle()`.
-
-Cuando crezca, cada carpeta puede pasar a ser un módulo Gradle sin cambiar el diseño.
+3. Créalo en `Vigia.ensureInit()` y agrega la regla en `AlarmCoordinator.handle()`.
+4. Si la interfaz necesita mostrarlo, agrégalo a `snapshot()` en `VigiaCoreModule.kt`
+   y a los tipos en `modules/vigia-core/src/VigiaCore.types.ts`.
 
 ## Limitaciones conocidas
 

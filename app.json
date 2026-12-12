@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Vigía",
+    "slug": "vigia",
+    "owner": "erdwin",
+    "version": "0.2.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#121212",
+    "platforms": [
+      "android"
+    ],
+    "android": {
+      "package": "app.vigia",
+      "adaptiveIcon": {
+        "backgroundColor": "#D32F2F",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "eb69e5f4-ec8b-4617-bc9b-3d0f9d9fa452"
+      }
+    }
+  }
+}

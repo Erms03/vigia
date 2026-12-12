@@ -1,5 +1,0 @@
-<resources>
-    <style name="Theme.Vigia" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF121212</item>
-    </style>
-</resources>
