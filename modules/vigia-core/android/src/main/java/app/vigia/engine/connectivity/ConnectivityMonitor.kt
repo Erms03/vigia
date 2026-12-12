@@ -9,24 +9,23 @@ import app.vigia.engine.core.events.EventBus
 import app.vigia.engine.core.events.EventTypes
 import app.vigia.engine.core.events.Severity
 import app.vigia.engine.core.events.SystemEvent
+import app.vigia.engine.core.settings.Sensitivity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
-import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class NetState {
     /** Recién arrancó, aún no hay suficientes chequeos. */
@@ -40,18 +39,47 @@ enum class NetState {
     NO_NETWORK,
 }
 
+/** Resultado del último chequeo, para el "latido" que muestra la interfaz. */
+data class ProbeInfo(val at: Long = 0, val ok: Boolean = false, val latencyMs: Long? = null)
+
+/**
+ * Tiempos de cada sensibilidad. Peor caso desde el corte hasta la alarma:
+ * okIntervalMs + failuresToAlarm × timeoutMs + (failuresToAlarm - 1) × failIntervalMs.
+ */
+enum class ProbeTiming(
+    val okIntervalMs: Long,
+    val failIntervalMs: Long,
+    val timeoutMs: Int,
+    val failuresToAlarm: Int,
+) {
+    FAST(okIntervalMs = 2_000, failIntervalMs = 1_000, timeoutMs = 1_500, failuresToAlarm = 2), // ~6 s
+    NORMAL(okIntervalMs = 4_000, failIntervalMs = 1_500, timeoutMs = 2_000, failuresToAlarm = 3), // ~13 s
+    TOLERANT(okIntervalMs = 8_000, failIntervalMs = 3_000, timeoutMs = 3_000, failuresToAlarm = 5), // ~35 s
+    ;
+
+    companion object {
+        fun of(s: Sensitivity) = when (s) {
+            Sensitivity.FAST -> FAST
+            Sensitivity.NORMAL -> NORMAL
+            Sensitivity.TOLERANT -> TOLERANT
+        }
+    }
+}
+
 /**
  * Detecta caídas de internet combinando:
  *  1. Eventos del sistema (NetworkCallback): reacción inmediata cuando cambia la red.
- *  2. Chequeo propio cada [OK_INTERVAL_MS] (o [FAIL_INTERVAL_MS] cuando algo falla),
- *     porque Android puede tardar minutos en notar que el Wi-Fi se quedó sin internet.
+ *  2. Chequeo propio en bucle, porque Android no avisa cuando el Wi-Fi sigue conectado
+ *     pero se cortó la salida (por ejemplo, al desconectar la antena del router).
  *
- * Solo declara la caída tras [FAIL_THRESHOLD] fallos seguidos, para ignorar microcortes.
+ * Cada chequeo intenta varias IPs públicas a la vez (sin DNS, que puede colgarse
+ * muchos segundos sin internet) y termina en cuanto una responde.
  */
 class ConnectivityMonitor(
     context: Context,
     private val bus: EventBus,
     private val scope: CoroutineScope,
+    private val sensitivity: () -> Sensitivity,
 ) {
     private val appContext = context.applicationContext
     private val cm = appContext.getSystemService(ConnectivityManager::class.java)
@@ -59,6 +87,9 @@ class ConnectivityMonitor(
 
     private val _state = MutableStateFlow(NetState.CHECKING)
     val state: StateFlow<NetState> = _state.asStateFlow()
+
+    private val _lastProbe = MutableStateFlow(ProbeInfo())
+    val lastProbe: StateFlow<ProbeInfo> = _lastProbe.asStateFlow()
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
@@ -71,7 +102,6 @@ class ConnectivityMonitor(
         override fun onLost(network: Network) { wake.trySend(Unit) }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            // Solo nos interesa cuando Android cambia de opinión sobre si hay internet.
             val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             if (validated != lastValidated) {
                 lastValidated = validated
@@ -99,11 +129,17 @@ class ConnectivityMonitor(
         runCatching { cm.unregisterNetworkCallback(callback) }
     }
 
+    /** Fuerza un chequeo ahora (por ejemplo, al cambiar la sensibilidad). */
+    fun poke() {
+        wake.trySend(Unit)
+    }
+
     private suspend fun loop() {
         var failures = 0
         while (currentCoroutineContext().isActive) {
+            val timing = ProbeTiming.of(sensitivity())
             val startedAt = System.currentTimeMillis()
-            val raw = probe()
+            val raw = probe(timing)
 
             when (raw) {
                 null -> Unit // Resultado no confiable (red bloqueada por el sistema): no cuenta.
@@ -113,11 +149,11 @@ class ConnectivityMonitor(
                 }
                 else -> {
                     failures++
-                    if (failures >= FAIL_THRESHOLD) transition(raw)
+                    if (failures >= timing.failuresToAlarm) transition(raw)
                 }
             }
 
-            val interval = if (raw == NetState.ONLINE || raw == null) OK_INTERVAL_MS else FAIL_INTERVAL_MS
+            val interval = if (raw == NetState.ONLINE || raw == null) timing.okIntervalMs else timing.failIntervalMs
             withTimeoutOrNull(interval) { wake.receive() }
             // Evita ráfagas de chequeos cuando el sistema manda muchos eventos seguidos.
             val elapsed = System.currentTimeMillis() - startedAt
@@ -126,44 +162,52 @@ class ConnectivityMonitor(
     }
 
     /** Devuelve el estado observado ahora mismo, o null si el resultado no es confiable. */
-    private suspend fun probe(): NetState? {
-        val network = cm.activeNetwork ?: return NetState.NO_NETWORK
-        cm.getNetworkCapabilities(network) ?: return NetState.NO_NETWORK
+    private suspend fun probe(timing: ProbeTiming): NetState? {
+        val network = cm.activeNetwork
+        if (network == null || cm.getNetworkCapabilities(network) == null) {
+            _lastProbe.value = ProbeInfo(System.currentTimeMillis(), ok = false)
+            return NetState.NO_NETWORK
+        }
 
         val dozingWithoutExemption = power.isDeviceIdleMode &&
             !power.isIgnoringBatteryOptimizations(appContext.packageName)
         if (blockedBySystem || dozingWithoutExemption) return null
 
-        return if (reachable(network)) NetState.ONLINE else NetState.NO_INTERNET
+        val latency = firstReachable(network, timing.timeoutMs)
+        _lastProbe.value = ProbeInfo(System.currentTimeMillis(), ok = latency != null, latencyMs = latency)
+        return if (latency != null) NetState.ONLINE else NetState.NO_INTERNET
     }
 
-    /** Basta con que responda uno de los destinos. Se prueban en paralelo. */
-    private suspend fun reachable(network: Network): Boolean = coroutineScope {
-        listOf(
-            async { tcp(network, "1.1.1.1", 53) },
-            async { tcp(network, "8.8.8.8", 53) },
-            async { http204(network, "https://www.google.com/generate_204") },
-            async { http204(network, "https://cp.cloudflare.com/generate_204") },
-        ).awaitAll().any { it }
-    }
+    /**
+     * Intenta todos los destinos en paralelo y devuelve la latencia del primero que responde,
+     * o null si ninguno respondió dentro de [timeoutMs].
+     *
+     * Los intentos corren fuera de esta corrutina a propósito: un `Socket.connect` bloqueado
+     * no se puede cancelar, así que no esperamos a los lentos; terminan solos al vencer su timeout.
+     */
+    private suspend fun firstReachable(network: Network, timeoutMs: Int): Long? {
+        val started = System.currentTimeMillis()
+        val winner = CompletableDeferred<Long?>()
+        val pending = AtomicInteger(TARGETS.size)
 
-    private fun tcp(network: Network, host: String, port: Int): Boolean = runCatching {
-        network.socketFactory.createSocket().use { socket ->
-            socket.connect(InetSocketAddress(host, port), TIMEOUT_MS)
-            true
+        val attempts = TARGETS.map { (host, port) ->
+            scope.launch(Dispatchers.IO) {
+                if (tcp(network, host, port, timeoutMs)) {
+                    winner.complete(System.currentTimeMillis() - started)
+                } else if (pending.decrementAndGet() == 0) {
+                    winner.complete(null)
+                }
+            }
         }
-    }.getOrDefault(false)
+        val result = withTimeoutOrNull(timeoutMs + 300L) { winner.await() }
+        if (result == null) withTimeoutOrNull(50) { attempts.joinAll() }
+        return result
+    }
 
-    private fun http204(network: Network, url: String): Boolean = runCatching {
-        val conn = network.openConnection(URL(url)) as HttpURLConnection
-        try {
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.instanceFollowRedirects = false
-            conn.useCaches = false
-            conn.responseCode == 204
-        } finally {
-            conn.disconnect()
+    private fun tcp(network: Network, host: String, port: Int, timeoutMs: Int): Boolean = runCatching {
+        network.socketFactory.createSocket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), timeoutMs)
+            true
         }
     }.getOrDefault(false)
 
@@ -187,10 +231,16 @@ class ConnectivityMonitor(
 
     companion object {
         private const val SOURCE = "connectivity"
-        const val FAIL_THRESHOLD = 3
-        const val OK_INTERVAL_MS = 15_000L
-        const val FAIL_INTERVAL_MS = 5_000L
-        private const val MIN_GAP_MS = 2_000L
-        private const val TIMEOUT_MS = 3_000
+        private const val MIN_GAP_MS = 500L
+
+        /** Solo IPs (sin DNS). Puerto 53 (DNS) y 443 (HTTPS) por si algún proveedor bloquea uno. */
+        private val TARGETS = listOf(
+            "1.1.1.1" to 53,
+            "8.8.8.8" to 53,
+            "9.9.9.9" to 53,
+            "208.67.222.222" to 53,
+            "1.1.1.1" to 443,
+            "8.8.8.8" to 443,
+        )
     }
 }

@@ -10,7 +10,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
+import app.vigia.engine.connectivity.ProbeTiming
 import app.vigia.engine.core.settings.Mode
+import app.vigia.engine.core.settings.Sensitivity
 import app.vigia.engine.service.MonitorService
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -42,7 +44,8 @@ class VigiaCoreModule : Module() {
                     Vigia.settings.state,
                     Vigia.coordinator.state,
                     Vigia.history.items,
-                ) { _, _, _, _ -> Unit }.collect { sendEvent("onStateChange", snapshot()) }
+                    Vigia.monitor.lastProbe,
+                ) { _, _, _, _, _ -> Unit }.collect { sendEvent("onStateChange", snapshot()) }
             }
         }
 
@@ -59,6 +62,10 @@ class VigiaCoreModule : Module() {
         Function("leaveHome") { onMain { leaveHome() } }
         Function("setMode") { mode: String -> onMain { setMode(Mode.valueOf(mode)) } }
         Function("setAlarmOnNetworkLoss") { enabled: Boolean -> onMain { setAlarmOnNetworkLoss(enabled) } }
+        Function("setSensitivity") { value: String ->
+            onMain { setSensitivity(Sensitivity.valueOf(value)) }
+            Vigia.monitor.poke()
+        }
         Function("acknowledge") { onMain { acknowledge() } }
         Function("snooze") { minutes: Double -> onMain { snooze((minutes * 60_000).toLong()) } }
         Function("cancelSnooze") { onMain { cancelSnooze() } }
@@ -107,7 +114,21 @@ class VigiaCoreModule : Module() {
                 "mode" to s.mode.name,
                 "alarmOnNetworkLoss" to s.alarmOnNetworkLoss,
                 "rearmOnReconnect" to s.rearmOnReconnect,
+                "sensitivity" to s.sensitivity.name,
             ),
+            "probe" to Vigia.monitor.lastProbe.value.let { p ->
+                val t = ProbeTiming.of(s.sensitivity)
+                mapOf(
+                    "at" to p.at.toDouble(),
+                    "ok" to p.ok,
+                    "latencyMs" to p.latencyMs?.toDouble(),
+                    "intervalMs" to t.okIntervalMs.toDouble(),
+                    // Peor caso desde el corte hasta que suena la alarma.
+                    "worstCaseMs" to (
+                        t.okIntervalMs + t.failuresToAlarm * t.timeoutMs + (t.failuresToAlarm - 1) * t.failIntervalMs
+                        ).toDouble(),
+                )
+            },
             "alarm" to mapOf(
                 "ringing" to a.ringing,
                 "testing" to a.testing,

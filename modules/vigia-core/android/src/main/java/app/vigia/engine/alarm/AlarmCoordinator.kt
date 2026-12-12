@@ -7,6 +7,7 @@ import app.vigia.engine.core.events.SystemEvent
 import app.vigia.engine.core.settings.HistoryStore
 import app.vigia.engine.core.settings.IncidentRecord
 import app.vigia.engine.core.settings.Mode
+import app.vigia.engine.core.settings.Sensitivity
 import app.vigia.engine.core.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -181,6 +182,10 @@ class AlarmCoordinator(
     fun setAlarmOnNetworkLoss(enabled: Boolean) {
         settings.update { it.copy(alarmOnNetworkLoss = enabled) }
         reevaluate()
+    }
+
+    fun setSensitivity(sensitivity: Sensitivity) {
+        settings.update { it.copy(sensitivity = sensitivity) }
     }
 
     fun test() {

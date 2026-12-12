@@ -37,7 +37,7 @@ object Vigia {
         settings = SettingsStore(app)
         history = HistoryStore(app)
         notifier = AlarmNotifier(app).also { it.createChannels() }
-        monitor = ConnectivityMonitor(app, bus, scope)
+        monitor = ConnectivityMonitor(app, bus, scope) { settings.current.sensitivity }
         peers = PeerLink(app, bus, settings.deviceId, scope)
         coordinator = AlarmCoordinator(
             bus = bus,

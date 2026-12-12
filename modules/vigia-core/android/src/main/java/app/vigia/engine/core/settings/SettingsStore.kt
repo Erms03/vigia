@@ -15,6 +15,12 @@ enum class Mode {
     STATION,
 }
 
+/**
+ * Qué tan rápido se declara la caída. Más rápido = más riesgo de falsa alarma por microcortes.
+ * Los tiempos reales viven en [app.vigia.engine.connectivity.ProbeTiming].
+ */
+enum class Sensitivity { FAST, NORMAL, TOLERANT }
+
 data class VigiaSettings(
     val armed: Boolean = true,
     val mode: Mode = Mode.PERSONAL,
@@ -22,6 +28,7 @@ data class VigiaSettings(
     val alarmOnNetworkLoss: Boolean = false,
     /** Activado por "Salgo de casa": se vuelve a armar solo al recuperar internet. */
     val rearmOnReconnect: Boolean = false,
+    val sensitivity: Sensitivity = Sensitivity.FAST,
 )
 
 class SettingsStore(context: Context) {
@@ -46,6 +53,8 @@ class SettingsStore(context: Context) {
         mode = runCatching { Mode.valueOf(prefs.getString("mode", null)!!) }.getOrDefault(Mode.PERSONAL),
         alarmOnNetworkLoss = prefs.getBoolean("alarm_on_network_loss", false),
         rearmOnReconnect = prefs.getBoolean("rearm_on_reconnect", false),
+        sensitivity = runCatching { Sensitivity.valueOf(prefs.getString("sensitivity", null)!!) }
+            .getOrDefault(Sensitivity.FAST),
     )
 
     private fun save(s: VigiaSettings) {
@@ -54,6 +63,7 @@ class SettingsStore(context: Context) {
             .putString("mode", s.mode.name)
             .putBoolean("alarm_on_network_loss", s.alarmOnNetworkLoss)
             .putBoolean("rearm_on_reconnect", s.rearmOnReconnect)
+            .putString("sensitivity", s.sensitivity.name)
             .apply()
     }
 

@@ -16,9 +16,18 @@ Los builds se hacen en la nube con **EAS Build**.
 | Se apaga el router / se va la luz | Desaparece el Wi-Fi | Solo si activas "Sonar también si se pierde el Wi-Fi" | 🔊 Suena |
 | Sales de casa | Desaparece el Wi-Fi | No suena | 🔊 Suena (por eso la estación se queda en casa) |
 
-- **Detección:** eventos del sistema (`NetworkCallback`) más un chequeo propio cada 15 s
-  (1.1.1.1, 8.8.8.8, google.com y cloudflare.com en paralelo). Con 3 fallos seguidos
-  (unos 15–30 s) se declara la caída, para ignorar microcortes.
+- **Detección:** eventos del sistema (`NetworkCallback`) más un chequeo propio en bucle contra
+  varias IPs públicas a la vez (1.1.1.1, 8.8.8.8, 9.9.9.9, 208.67.222.222; puertos 53 y 443).
+  Sin DNS, para que nada se quede colgado, y gana el primero que responde.
+- **Sensibilidad** (por teléfono):
+
+  | Sensibilidad | Chequeo | Fallos para sonar | Suena como máximo en |
+  |---|---|---|---|
+  | Rápida (por defecto) | cada 2 s | 2 | ~6 s |
+  | Normal | cada 4 s | 3 | ~13 s |
+  | Tolerante | cada 8 s | 5 | ~35 s |
+
+  Más rápida = más riesgo de falsa alarma si el proveedor tiene microcortes.
 - **Alarma:** sirena en bucle por el canal de **alarma** (suena con el teléfono en silencio),
   volumen al máximo, vibración y pantalla completa sobre la pantalla de bloqueo.
 - **Lo vi:** calla la alarma en este teléfono y avisa a los demás de la casa por el Wi-Fi local
@@ -39,7 +48,7 @@ Los builds se hacen en la nube con **EAS Build**.
    si tu teléfono lo ofrece.
 4. **Xiaomi, Samsung, Huawei, Oppo, Realme:** activa el "inicio automático" de Vigía
    y ponle la batería en "Sin restricciones". Guía por marca: https://dontkillmyapp.com
-5. Pulsa **Probar alarma** para escuchar cómo suena.
+5. Elige la **sensibilidad**. Para la estación, Rápida.
 
 **Teléfono estación:** un Android viejo, siempre enchufado en casa, en modo **Estación**,
 con el volumen alto o conectado a un parlante. Es la sirena fija de la casa.

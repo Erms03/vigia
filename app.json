@@ -3,18 +3,18 @@
     "name": "Vigía",
     "slug": "vigia",
     "owner": "erdwin",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#121212",
+    "backgroundColor": "#07090D",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "app.vigia",
       "adaptiveIcon": {
-        "backgroundColor": "#D32F2F",
+        "backgroundColor": "#07090D",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
@@ -28,7 +28,20 @@
             "minSdkVersion": 26
           }
         }
-      ]
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07090D",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "dark": {
+            "backgroundColor": "#07090D",
+            "image": "./assets/splash-icon.png"
+          }
+        }
+      ],
+      "expo-font"
     ],
     "extra": {
       "eas": {

@@ -1,6 +1,6 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
-import { Mode, VigiaCoreModuleEvents, VigiaState } from './VigiaCore.types';
+import { Mode, Sensitivity, VigiaCoreModuleEvents, VigiaState } from './VigiaCore.types';
 
 declare class VigiaCoreModule extends NativeModule<VigiaCoreModuleEvents> {
   getState(): VigiaState;
@@ -11,6 +11,7 @@ declare class VigiaCoreModule extends NativeModule<VigiaCoreModuleEvents> {
   leaveHome(): void;
   setMode(mode: Mode): void;
   setAlarmOnNetworkLoss(enabled: boolean): void;
+  setSensitivity(sensitivity: Sensitivity): void;
 
   acknowledge(): void;
   snooze(minutes: number): void;
