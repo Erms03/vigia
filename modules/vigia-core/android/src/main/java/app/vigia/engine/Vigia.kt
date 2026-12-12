@@ -1,4 +1,4 @@
-package app.vigia.engine.engine
+package app.vigia.engine
 
 import android.content.Context
 import app.vigia.engine.alarm.AlarmCoordinator

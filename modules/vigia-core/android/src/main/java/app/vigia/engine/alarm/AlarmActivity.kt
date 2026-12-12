@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
@@ -72,8 +73,8 @@ class AlarmActivity : Activity() {
                     "Desde las " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.startedAt))
                 } ?: ""
                 val canSnooze = settings.mode == Mode.PERSONAL && !alarm.testing
-                snoozeLabel.visibility = if (canSnooze) TextView.VISIBLE else TextView.GONE
-                snoozeRow.visibility = if (canSnooze) LinearLayout.VISIBLE else LinearLayout.GONE
+                snoozeLabel.visibility = if (canSnooze) View.VISIBLE else View.GONE
+                snoozeRow.visibility = if (canSnooze) View.VISIBLE else View.GONE
             }
         }
     }
